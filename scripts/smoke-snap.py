@@ -23,6 +23,8 @@ SNAP = "omp-auth-gateway"
 BROKER = "http://127.0.0.1:8765"
 GATEWAY = "http://127.0.0.1:14000"
 PROMPT = "What is the result of this smoke test?"
+MODEL_ID = "kimi-k2.7-code"
+MODEL = f"moonshot/{MODEL_ID}"
 
 
 def run(*args, **kwargs):
@@ -50,6 +52,20 @@ def wait_for(url):
     raise RuntimeError(f"Service did not become ready: {url}")
 
 
+# `/healthz` can be ready before the broker-backed model catalog is populated.
+def wait_for_model(model, token):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            models = request(f"{GATEWAY}/v1/pi/models", token=token)["models"]
+            if any(f"{item.get('provider')}/{item.get('id')}" == model for item in models):
+                return
+        except (KeyError, URLError, TimeoutError):
+            pass
+        time.sleep(1)
+    raise RuntimeError(f"Gateway did not advertise model: {model}")
+
+
 class MockOpenAI(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/v1/models":
@@ -57,7 +73,7 @@ class MockOpenAI(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.dumps({"object": "list", "data": [{
-            "id": "kimi-k2.5", "object": "model", "owned_by": "moonshot",
+            "id": MODEL_ID, "object": "model", "owned_by": "moonshot",
         }]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -72,8 +88,8 @@ class MockOpenAI(BaseHTTPRequestHandler):
             error = f"Unexpected upstream route: {self.path}"
         elif self.headers.get("Authorization") != f"Bearer {self.server.api_key}":
             error = "Gateway did not send the broker's dummy provider credential"
-        elif body.get("model") != "kimi-k2.5" or not body.get("stream"):
-            error = "Expected a streaming kimi-k2.5 completion"
+        elif body.get("model") != MODEL_ID or not body.get("stream"):
+            error = f"Expected a streaming {MODEL_ID} completion"
         elif not any(PROMPT in json.dumps(m.get("content"))
                      for m in body.get("messages", []) if m.get("role") == "user"):
             error = "Client prompt did not reach the upstream"
@@ -89,7 +105,7 @@ class MockOpenAI(BaseHTTPRequestHandler):
                               ({"content": self.server.answer}, None),
                               ({}, "stop")]:
             chunk = {"id": "chatcmpl-snap-smoke", "object": "chat.completion.chunk",
-                     "created": 1, "model": "kimi-k2.5",
+                     "created": 1, "model": MODEL_ID,
                      "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
@@ -142,6 +158,7 @@ def main():
                 wait_for(f"{BROKER}/v1/healthz")
                 wait_for(f"{GATEWAY}/healthz")
                 gateway_token = run("sudo", SNAP, "token", capture_output=True).stdout.strip()
+                wait_for_model(MODEL, gateway_token)
                 agent = work / ".omp" / "agent"
                 agent.mkdir(parents=True)
                 (agent / "models.yml").write_text(json.dumps({"providers": {"moonshot": {
@@ -151,7 +168,7 @@ def main():
                 }}}))
                 # Deliberately omit the broker token and provider key from the client.
                 result = subprocess.run(
-                    ["omp", "--print", "--model", "moonshot/kimi-k2.5", "--thinking", "off",
+                    ["omp", "--print", "--model", MODEL, "--thinking", "off",
                      "--no-session", "--no-tools", "--no-lsp", "--no-extensions",
                      "--no-skills", "--no-rules", "--no-context-files", "--no-title", PROMPT],
                     cwd=work, env={"HOME": temp, "PATH": os.environ["PATH"], "TERM": "dumb",
