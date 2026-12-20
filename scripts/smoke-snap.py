@@ -57,7 +57,7 @@ class MockOpenAI(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.dumps({"object": "list", "data": [{
-            "id": "kimi-k2.7-code", "object": "model", "owned_by": "moonshot",
+            "id": "kimi-k2.5", "object": "model", "owned_by": "moonshot",
         }]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -72,8 +72,8 @@ class MockOpenAI(BaseHTTPRequestHandler):
             error = f"Unexpected upstream route: {self.path}"
         elif self.headers.get("Authorization") != f"Bearer {self.server.api_key}":
             error = "Gateway did not send the broker's dummy provider credential"
-        elif body.get("model") != "kimi-k2.7-code" or not body.get("stream"):
-            error = "Expected a streaming kimi-k2.7-code completion"
+        elif body.get("model") != "kimi-k2.5" or not body.get("stream"):
+            error = "Expected a streaming kimi-k2.5 completion"
         elif not any(PROMPT in json.dumps(m.get("content"))
                      for m in body.get("messages", []) if m.get("role") == "user"):
             error = "Client prompt did not reach the upstream"
@@ -89,7 +89,7 @@ class MockOpenAI(BaseHTTPRequestHandler):
                               ({"content": self.server.answer}, None),
                               ({}, "stop")]:
             chunk = {"id": "chatcmpl-snap-smoke", "object": "chat.completion.chunk",
-                     "created": 1, "model": "kimi-k2.7-code",
+                     "created": 1, "model": "kimi-k2.5",
                      "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
         self.wfile.write(b"data: [DONE]\n\n")
@@ -151,7 +151,7 @@ def main():
                 }}}))
                 # Deliberately omit the broker token and provider key from the client.
                 result = subprocess.run(
-                    ["omp", "--print", "--model", "moonshot/kimi-k2.7-code", "--thinking", "off",
+                    ["omp", "--print", "--model", "moonshot/kimi-k2.5", "--thinking", "off",
                      "--no-session", "--no-tools", "--no-lsp", "--no-extensions",
                      "--no-skills", "--no-rules", "--no-context-files", "--no-title", PROMPT],
                     cwd=work, env={"HOME": temp, "PATH": os.environ["PATH"], "TERM": "dumb",
